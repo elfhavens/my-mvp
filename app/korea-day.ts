@@ -23,3 +23,7 @@ export function recentKoreaMonths(now = Date.now()) {
     return { key: koreaDateKey(start).slice(0, 7), start, end };
   });
 }
+
+export function isCalendarMonth(value: string) {
+  return /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}

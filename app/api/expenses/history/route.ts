@@ -1,6 +1,6 @@
 import type { Expense } from "@/app/expense-table";
 import { authenticate, headers } from "../auth";
-import { koreaDateKey, recentKoreaMonths } from "@/app/korea-day";
+import { isCalendarMonth, koreaDateKey, recentKoreaMonths } from "@/app/korea-day";
 
 export async function GET(request: Request) {
   const auth = await authenticate(request);
@@ -9,14 +9,13 @@ export async function GET(request: Request) {
   const { supabase, user } = auth;
   const months = recentKoreaMonths();
   const monthKey = new URL(request.url).searchParams.get("month");
-  const selected = months.find((month) => month.key === monthKey);
-
-  if (monthKey !== null && !selected) {
+  if (monthKey !== null && !isCalendarMonth(monthKey)) {
     return Response.json({ error: "Invalid month" }, { status: 400, headers });
   }
 
-  const start = selected?.start ?? months[months.length - 1].start;
-  const end = selected?.end ?? months[0].end;
+  const start = monthKey ? `${monthKey}-01` : koreaDateKey(months[months.length - 1].start);
+  const lastDay = monthKey ? new Date(`${start}T00:00:00Z`) : null;
+  if (lastDay) lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
   const totals = new Map(months.map(({ key }) => [key, 0]));
   const expenses: (Expense & { created_at: string })[] = [];
   const pageSize = 500;
@@ -26,17 +25,17 @@ export async function GET(request: Request) {
     let query = supabase.from("expenses")
       .select("id, amount_krw, created_at, title, spent_on")
       .eq("user_id", user.id)
-      .gte("spent_on", koreaDateKey(start))
-      .lt("spent_on", koreaDateKey(end))
+      .gte("spent_on", start)
       .order("id")
       .limit(pageSize);
+    query = lastDay ? query.lte("spent_on", lastDay.toISOString().slice(0, 10)) : query.lt("spent_on", koreaDateKey(months[0].end));
     if (cursor) query = query.gt("id", cursor);
 
     const { data, error } = await query;
     if (error) return Response.json({ error: "Could not load expenses" }, { status: 502, headers });
 
     for (const row of data) {
-      if (selected) {
+      if (monthKey) {
         expenses.push(row);
       } else {
         const key = row.spent_on.slice(0, 7);
@@ -47,7 +46,7 @@ export async function GET(request: Request) {
     cursor = data[data.length - 1].id;
   }
 
-  if (selected) {
+  if (monthKey) {
     expenses.sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at));
     return Response.json({
       expenses: expenses.map(({ id, title, spent_on, amount_krw }) => ({

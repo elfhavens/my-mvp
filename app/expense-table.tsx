@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { koreaDateKey, recentKoreaMonths } from "./korea-day";
 
 export type Expense = {
   id: string;
@@ -13,12 +12,12 @@ export type Expense = {
 export const amountFormat = new Intl.NumberFormat("ko-KR");
 
 type EditField = "spent_on" | "title";
-type Draft = { id: string; field: EditField; value: string; min?: string; max?: string };
+type Draft = { id: string; field: EditField; value: string };
 
 export function ExpenseTable({ expenses, token, onChange }: {
   expenses: Expense[];
   token: string;
-  onChange: () => void;
+  onChange: (month?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [checked, setChecked] = useState<string[]>([]);
@@ -55,7 +54,7 @@ export function ExpenseTable({ expenses, token, onChange }: {
       setDraft(null);
       setConfirmDelete(false);
       setChecked([]);
-      onChange();
+      onChange("field" in body && body.field === "spent_on" ? body.value.slice(0, 7) : undefined);
     } catch {
       setError(method === "PATCH" ? "수정하지 못했습니다. 다시 시도해 주세요." : "삭제하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -127,7 +126,7 @@ export function ExpenseTable({ expenses, token, onChange }: {
               type={editingTitle ? "text" : "date"}
               placeholder={editingTitle ? draft.value || "제목 입력" : undefined}
               defaultValue={editingTitle ? undefined : draft.value}
-              min={draft.min} max={draft.max} disabled={busy} maxLength={80} required={!editingTitle}
+              min={editingTitle ? undefined : "0001-01-01"} max={editingTitle ? undefined : "9999-12-31"} disabled={busy} maxLength={80} required={!editingTitle}
               className="min-w-0 flex-1 rounded border px-2 py-1" />
             <button type="submit" disabled={busy} className={`${buttonClass} shrink-0`}>저장</button>
             <button type="button" disabled={busy} className={`${buttonClass} shrink-0`}
@@ -172,15 +171,11 @@ export function ExpenseTable({ expenses, token, onChange }: {
                   {editing ? (
                     <button type="button" disabled={disabled} className="underline underline-offset-2"
                       onClick={() => {
-                        const now = Date.now();
-                        const months = recentKoreaMonths(now);
                         setError("");
                         setDraft({
                           id: expense.id,
                           field: "spent_on",
                           value: expense.spent_on,
-                          min: koreaDateKey(months[months.length - 1].start),
-                          max: koreaDateKey(now),
                         });
                       }}>
                       {expense.spent_on}
