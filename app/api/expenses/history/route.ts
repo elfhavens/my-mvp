@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   const start = selected?.start ?? months[months.length - 1].start;
   const end = selected?.end ?? months[0].end;
   const totals = new Map(months.map(({ key }) => [key, 0]));
-  const expenses: Expense[] = [];
+  const expenses: (Expense & { created_at: string })[] = [];
   const pageSize = 500;
   let cursor: string | undefined;
 
@@ -49,7 +49,11 @@ export async function GET(request: Request) {
 
   if (selected) {
     expenses.sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at));
-    return Response.json({ expenses }, { headers });
+    return Response.json({
+      expenses: expenses.map(({ id, title, spent_on, amount_krw }) => ({
+        id, title, spent_on, amount_krw,
+      })),
+    }, { headers });
   }
 
   return Response.json({ months: [...totals].map(([key, total]) => ({ key, total })) }, { headers });

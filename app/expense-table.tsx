@@ -1,23 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { koreaDateKey, recentKoreaMonths } from "./korea-day";
 
 export type Expense = {
   id: string;
   title: string | null;
   amount_krw: number;
-  created_at: string;
   spent_on: string;
 };
 
 export const amountFormat = new Intl.NumberFormat("ko-KR");
-
-const dateFormat = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Asia/Seoul",
-});
 
 type EditField = "spent_on" | "title";
 type Draft = { id: string; field: EditField; value: string; min?: string; max?: string };
@@ -33,6 +26,16 @@ export function ExpenseTable({ expenses, token, onChange }: {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const editDialog = useRef<HTMLDialogElement>(null);
+  const editingField = draft?.field;
+  const editingTitle = editingField === "title";
+
+  useEffect(() => {
+    const dialog = editDialog.current;
+    if (editingField && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [editingField]);
+
   const ids = expenses.map(({ id }) => id);
   const selectedIds = checked.filter((id) => ids.includes(id));
   const allChecked = ids.length > 0 && selectedIds.length === ids.length;
@@ -99,25 +102,36 @@ export function ExpenseTable({ expenses, token, onChange }: {
         </div>
       )}
       {draft && (
-        <form key={`${draft.id}:${draft.field}`} className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
-          event.preventDefault();
-          const value = new FormData(event.currentTarget).get("value");
-          if (!busy && typeof value === "string") {
-            void mutate("PATCH", { id: draft.id, field: draft.field, value });
-          }
-        }}>
-          <label htmlFor="expense-edit">{draft.field === "title" ? "제목 수정" : "날짜 수정"}</label>
-          <input id="expense-edit" name="value" type={draft.field === "title" ? "text" : "date"} defaultValue={draft.value}
-            disabled={busy} maxLength={80} required={draft.field === "spent_on"}
-            min={draft.min}
-            max={draft.max}
-            className="min-w-0 rounded border px-2 py-1" />
-          <button type="submit" disabled={busy} className={buttonClass}>수정 저장</button>
-          <button type="button" disabled={busy} className={buttonClass}
-            onClick={() => { setDraft(null); setError(""); }}>취소</button>
-        </form>
+        <dialog key={`${draft.id}:${draft.field}`} ref={editDialog} aria-label={editingTitle ? "제목 수정" : "날짜 수정"}
+          className="m-auto w-[min(26rem,calc(100%_-_2rem))] rounded-lg border bg-white p-3 text-neutral-900 shadow-lg backdrop:bg-black/30 dark:bg-neutral-950 dark:text-white"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) {
+              setDraft(null);
+              setError("");
+            }
+          }}>
+          <form className="flex items-center gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const value = new FormData(event.currentTarget).get("value");
+            if (!busy && typeof value === "string" && value.trim()) {
+              void mutate("PATCH", { id: draft.id, field: draft.field, value });
+            }
+          }}>
+            <input name="value" aria-label={editingTitle ? "새 제목" : "날짜 수정"}
+              type={editingTitle ? "text" : "date"}
+              placeholder={editingTitle ? draft.value || "제목 입력" : undefined}
+              defaultValue={editingTitle ? undefined : draft.value}
+              min={draft.min} max={draft.max} disabled={busy} maxLength={80} required
+              className="min-w-0 flex-1 rounded border px-2 py-1" />
+            <button type="submit" disabled={busy} className={`${buttonClass} shrink-0`}>저장</button>
+            <button type="button" disabled={busy} className={`${buttonClass} shrink-0`}
+              onClick={() => { setDraft(null); setError(""); }}>취소</button>
+          </form>
+          {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
+        </dialog>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && !draft && <p role="alert">{error}</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b text-left">
@@ -167,9 +181,6 @@ export function ExpenseTable({ expenses, token, onChange }: {
                       {expense.spent_on}
                     </button>
                   ) : <time dateTime={expense.spent_on}>{expense.spent_on}</time>}
-                  <time className="block text-xs opacity-75" dateTime={expense.created_at}>
-                    저장 {dateFormat.format(new Date(expense.created_at))}
-                  </time>
                 </td>
                 <td className="whitespace-nowrap py-2 text-right tabular-nums">{amountFormat.format(expense.amount_krw)}원</td>
               </tr>
