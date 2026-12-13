@@ -2,7 +2,6 @@
 
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
-import Image from "next/image";
 import { getSupabase } from "./supabase-browser";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatExpenseInput, parseExpenseAmount } from "./expense-amount";
@@ -14,10 +13,69 @@ type SaveRequest = {
   userId: string;
 };
 
-const savedReactions = [
-  "오늘만이라고 했죠. 어제도요.",
-  "잘 적었어요. 이제 지갑도 좀 쉬게 해줘요.",
+type Caption = readonly [string, string];
+
+const savedCaptions: readonly Caption[] = [
+  ["돈 좀 그만 탕진해, 인간아!", "그거, 내일도 꼭 사고 싶을까?"],
+  ["기분 전환에 성공했네.", "카드 명세서 볼 때도 그 기분일까?"],
+  ["‘한 푼 아끼면 한 푼 번다’던데.", "오늘은 몇 푼이나 놓친 거야?"],
+  ["결제 적립금이 들어왔네.", "그거 받으려고 얼마 썼더라?"],
+  ["가격 비교 열심히 했네.", "안 사는 쪽이랑도 비교했어?"],
+  ["또 먹는데에다 썼어?", "장래희망이 똥돼지야?"],
+  ["두근두근 배송 예정일~", "카드 결제일도 그렇게 기다려져? ♡"],
+  ["영수증 모으지 말고 돈을 모으라구~", "통장이 울잖아?"],
+  ["두 번 생각하고, 한 번만 사.", "Think twice, you know?"],
+  ["당장 쇼핑 앱 안 닫으면", "키보드 위에 앉아버린다?"],
+  ["일론 머스크가 30년 후엔 돈이 필요 없어진대?", "그럼 그때 사는 건 어때?"],
 ];
+
+function SavedReaction({ caption, onDismiss }: { caption: Caption; onDismiss: () => void }) {
+  const [visibleWords, setVisibleWords] = useState(0);
+  const [firstLine, secondLine] = caption.map((line) => line.split(" "));
+  const wordCount = firstLine.length + secondLine.length;
+
+  return (
+    <>
+      <video
+        src="/save-cat.mp4"
+        autoPlay
+        muted
+        playsInline
+        aria-hidden="true"
+        onTimeUpdate={({ currentTarget: video }) => {
+          if (!Number.isFinite(video.duration)) return;
+          const start = 0.25;
+          const finish = Math.max(start + 0.1, video.duration - 0.75);
+          const interval = (finish - start) / (wordCount - 1);
+          const count = Math.max(0, 1 + Math.floor((video.currentTime - start) / interval));
+          setVisibleWords(Math.min(wordCount, count));
+        }}
+        onEnded={() => setVisibleWords(wordCount)}
+        onError={() => setVisibleWords(wordCount)}
+        className="absolute inset-0 h-full w-full object-contain"
+      />
+      <p className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/65 to-transparent px-4 pb-8 pt-[max(1rem,env(safe-area-inset-top))] text-center text-[clamp(0.7rem,2.8vw,1.5rem)] font-medium text-white">
+        나는 너의 반려 과소비요정이야.
+      </p>
+      <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-4 bg-gradient-to-t from-black via-black/70 to-transparent px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-20 text-center">
+        <p className="min-h-[4.5rem] whitespace-nowrap rounded-xl bg-black/45 px-4 py-2 text-[clamp(0.75rem,3.5vw,1.875rem)] font-bold sm:min-h-24">
+          <span className="sr-only">{caption.join(" ")}</span>
+          <span aria-hidden="true" className="motion-reduce:hidden">
+            <span className="block">{firstLine.slice(0, visibleWords).join(" ")}</span>
+            <span className="block">{secondLine.slice(0, Math.max(0, visibleWords - firstLine.length)).join(" ")}</span>
+          </span>
+          <span aria-hidden="true" className="hidden motion-reduce:block">
+            {caption.map((line) => <span key={line} className="block">{line}</span>)}
+          </span>
+        </p>
+        <button type="button" onClick={onDismiss}
+          className="rounded-lg bg-white px-5 py-2.5 text-sm font-medium text-neutral-900">
+          반성하기
+        </button>
+      </div>
+    </>
+  );
+}
 
 function amountReaction(value: string) {
   const amount = parseExpenseAmount(value);
@@ -34,7 +92,7 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [amount, setAmount] = useState("");
   const [title, setTitle] = useState("");
-  const [saveCount, setSaveCount] = useState(0);
+  const [savedCaption, setSavedCaption] = useState(savedCaptions[0]);
   const [saveStatus, setSaveStatus] = useState<
     "idle" | "loginRequired" | "invalid" | "saving" | "retrying" | "saved" | "error"
   >("idle");
@@ -86,7 +144,7 @@ export default function Home() {
       pendingSave.current = null;
       setAmount("");
       setTitle("");
-      setSaveCount((count) => count + 1);
+      setSavedCaption(savedCaptions[Math.floor(Math.random() * savedCaptions.length)]);
       setSaveStatus("saved");
     } catch {
       if (pendingSave.current === draft) setSaveStatus("error");
@@ -208,7 +266,7 @@ export default function Home() {
           }}
           className="w-full rounded border border-current px-3 py-2"
         />
-        <label htmlFor="expense-title" className="block font-medium">제목 (선택)</label>
+        <label htmlFor="expense-title" className="block font-medium">어디에 쓰셨어요?</label>
         <input
           id="expense-title"
           value={title}
@@ -252,23 +310,13 @@ export default function Home() {
         <dialog
           ref={savedDialog}
           aria-label="지출 저장 완료"
-          className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-auto border-0 bg-amber-50 text-amber-950 dark:bg-neutral-950 dark:text-amber-50"
+          className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black text-white"
           onCancel={(event) => {
             event.preventDefault();
             dismissSavedReaction();
           }}
         >
-          <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col items-center justify-center gap-6 px-6 py-10 text-center">
-            <Image src="/save-fairy.png" alt="" width={240} height={240} unoptimized
-              className="h-48 w-48 object-contain sm:h-60 sm:w-60" />
-            <p className="text-xl font-semibold leading-relaxed sm:text-2xl">
-              {savedReactions[(saveCount - 1) % savedReactions.length]}
-            </p>
-            <button type="button" onClick={dismissSavedReaction}
-              className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white dark:bg-amber-50 dark:text-neutral-900">
-              계속 기록하기
-            </button>
-          </div>
+          <SavedReaction caption={savedCaption} onDismiss={dismissSavedReaction} />
         </dialog>
       )}
       {session === undefined && <p role="status">로그인 상태를 확인하는 중입니다.</p>}
