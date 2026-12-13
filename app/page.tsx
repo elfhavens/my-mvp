@@ -2,6 +2,7 @@
 
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
+import Image from "next/image";
 import { getSupabase } from "./supabase-browser";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatExpenseInput, parseExpenseAmount } from "./expense-amount";
@@ -12,6 +13,11 @@ type SaveRequest = {
   requestId: string;
   userId: string;
 };
+
+const savedReactions = [
+  "오늘만이라고 했죠. 어제도요.",
+  "잘 적었어요. 이제 지갑도 좀 쉬게 해줘요.",
+];
 
 function amountReaction(value: string) {
   const amount = parseExpenseAmount(value);
@@ -28,16 +34,32 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [amount, setAmount] = useState("");
   const [title, setTitle] = useState("");
+  const [saveCount, setSaveCount] = useState(0);
   const [saveStatus, setSaveStatus] = useState<
     "idle" | "loginRequired" | "invalid" | "saving" | "retrying" | "saved" | "error"
   >("idle");
   const pendingSave = useRef<SaveRequest | null>(null);
   const saveInFlight = useRef<SaveRequest | null>(null);
   const currentUser = useRef<string | undefined>(undefined);
+  const savedDialog = useRef<HTMLDialogElement>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
   const accessToken = session?.access_token;
   const userId = session?.user.id;
   const saveLocked = saveStatus === "saving" || saveStatus === "retrying" || saveStatus === "error";
   const reaction = saveStatus === "idle" ? amountReaction(amount) : "";
+
+  useEffect(() => {
+    if (saveStatus !== "saved") return;
+    const dialog = savedDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [saveStatus]);
+
+  function dismissSavedReaction() {
+    savedDialog.current?.close();
+    setSaveStatus("idle");
+    amountInput.current?.focus();
+  }
 
   const saveExpense = useCallback(async (draft: SaveRequest, token: string, retry = false) => {
     if (saveInFlight.current || currentUser.current !== draft.userId) return;
@@ -64,6 +86,7 @@ export default function Home() {
       pendingSave.current = null;
       setAmount("");
       setTitle("");
+      setSaveCount((count) => count + 1);
       setSaveStatus("saved");
     } catch {
       if (pendingSave.current === draft) setSaveStatus("error");
@@ -162,6 +185,7 @@ export default function Home() {
         <label htmlFor="amount" className="block font-medium">금액 (원)</label>
         <input
           id="amount"
+          ref={amountInput}
           inputMode="numeric"
           value={amount}
           readOnly={saveLocked}
@@ -208,7 +232,6 @@ export default function Home() {
           {saveStatus === "invalid" && "1원부터 999,999,999원까지 정수로 입력하세요."}
           {saveStatus === "saving" && "저장 중…"}
           {saveStatus === "retrying" && "다시 저장하는 중…"}
-          {saveStatus === "saved" && "저장했습니다."}
           {saveStatus === "error" && "저장을 확인하지 못했습니다. 입력한 내용은 남겨뒀습니다."}
         </p>
         {saveStatus === "error" && (
@@ -225,6 +248,29 @@ export default function Home() {
           </button>
         )}
       </form>
+      {saveStatus === "saved" && (
+        <dialog
+          ref={savedDialog}
+          aria-label="지출 저장 완료"
+          className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-auto border-0 bg-amber-50 text-amber-950 dark:bg-neutral-950 dark:text-amber-50"
+          onCancel={(event) => {
+            event.preventDefault();
+            dismissSavedReaction();
+          }}
+        >
+          <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col items-center justify-center gap-6 px-6 py-10 text-center">
+            <Image src="/save-fairy.png" alt="" width={240} height={240} unoptimized
+              className="h-48 w-48 object-contain sm:h-60 sm:w-60" />
+            <p className="text-xl font-semibold leading-relaxed sm:text-2xl">
+              {savedReactions[(saveCount - 1) % savedReactions.length]}
+            </p>
+            <button type="button" onClick={dismissSavedReaction}
+              className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white dark:bg-amber-50 dark:text-neutral-900">
+              계속 기록하기
+            </button>
+          </div>
+        </dialog>
+      )}
       {session === undefined && <p role="status">로그인 상태를 확인하는 중입니다.</p>}
       {session === null && (
         <section aria-labelledby="login-title" className="space-y-3">
