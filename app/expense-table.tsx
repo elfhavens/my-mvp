@@ -71,6 +71,11 @@ export function ExpenseTable({ expenses, token, onChange }: {
     setError("");
   }
 
+  function cancelEdit() {
+    setDraft(null);
+    setError("");
+  }
+
   const disabled = busy || confirmDelete;
   const buttonClass = "rounded border px-2 py-1 text-sm disabled:opacity-50";
 
@@ -106,27 +111,27 @@ export function ExpenseTable({ expenses, token, onChange }: {
           className="m-auto w-[min(26rem,calc(100%_-_2rem))] rounded-lg border bg-white p-3 text-neutral-900 shadow-lg backdrop:bg-black/30 dark:bg-neutral-950 dark:text-white"
           onCancel={(event) => {
             event.preventDefault();
-            if (!busy) {
-              setDraft(null);
-              setError("");
-            }
+            if (!busy) cancelEdit();
           }}>
           <form className="flex items-center gap-2" onSubmit={(event) => {
             event.preventDefault();
             const value = new FormData(event.currentTarget).get("value");
-            if (!busy && typeof value === "string" && value.trim()) {
-              void mutate("PATCH", { id: draft.id, field: draft.field, value });
+            if (busy || typeof value !== "string") return;
+            if (editingTitle && !value.trim()) {
+              cancelEdit();
+              return;
             }
+            void mutate("PATCH", { id: draft.id, field: draft.field, value });
           }}>
             <input name="value" aria-label={editingTitle ? "새 제목" : "날짜 수정"}
               type={editingTitle ? "text" : "date"}
               placeholder={editingTitle ? draft.value || "제목 입력" : undefined}
               defaultValue={editingTitle ? undefined : draft.value}
-              min={draft.min} max={draft.max} disabled={busy} maxLength={80} required
+              min={draft.min} max={draft.max} disabled={busy} maxLength={80} required={!editingTitle}
               className="min-w-0 flex-1 rounded border px-2 py-1" />
             <button type="submit" disabled={busy} className={`${buttonClass} shrink-0`}>저장</button>
             <button type="button" disabled={busy} className={`${buttonClass} shrink-0`}
-              onClick={() => { setDraft(null); setError(""); }}>취소</button>
+              onClick={cancelEdit}>취소</button>
           </form>
           {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
         </dialog>
