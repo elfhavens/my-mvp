@@ -29,31 +29,58 @@ const savedCaptions: readonly Caption[] = [
   ["일론 머스크가 30년 후엔 돈이 필요 없어진대?", "그럼 그때 사는 건 어때?"],
 ];
 
+let saveVideoRequest: Promise<string> | undefined;
+
+function loadSaveVideo() {
+  saveVideoRequest ??= fetch(process.env.NEXT_PUBLIC_SAVE_VIDEO_URL!, { cache: "force-cache" })
+    .then(async (response) => {
+      if (!response.ok) throw new Error("Could not load save video");
+      return URL.createObjectURL(await response.blob());
+    })
+    .catch((error: unknown) => {
+      saveVideoRequest = undefined;
+      throw error;
+    });
+  return saveVideoRequest;
+}
+
 function SavedReaction({ caption, onDismiss }: { caption: Caption; onDismiss: () => void }) {
   const [visibleWords, setVisibleWords] = useState(0);
+  const [videoSrc, setVideoSrc] = useState<string>();
   const [firstLine, secondLine] = caption.map((line) => line.split(" "));
   const wordCount = firstLine.length + secondLine.length;
 
+  useEffect(() => {
+    let active = true;
+    void loadSaveVideo().then(
+      (url) => { if (active) setVideoSrc(url); },
+      () => { if (active) setVisibleWords(wordCount); },
+    );
+    return () => { active = false; };
+  }, [wordCount]);
+
   return (
     <>
-      <video
-        src="/save-cat.mp4"
-        autoPlay
-        muted
-        playsInline
-        aria-hidden="true"
-        onTimeUpdate={({ currentTarget: video }) => {
-          if (!Number.isFinite(video.duration)) return;
-          const start = 0.25;
-          const finish = Math.max(start + 0.1, video.duration - 0.75);
-          const interval = (finish - start) / (wordCount - 1);
-          const count = Math.max(0, 1 + Math.floor((video.currentTime - start) / interval));
-          setVisibleWords(Math.min(wordCount, count));
-        }}
-        onEnded={() => setVisibleWords(wordCount)}
-        onError={() => setVisibleWords(wordCount)}
-        className="absolute inset-0 h-full w-full object-contain"
-      />
+      {videoSrc && (
+        <video
+          src={videoSrc}
+          autoPlay
+          muted
+          playsInline
+          aria-hidden="true"
+          onTimeUpdate={({ currentTarget: video }) => {
+            if (!Number.isFinite(video.duration)) return;
+            const start = 0.25;
+            const finish = Math.max(start + 0.1, video.duration - 0.75);
+            const interval = (finish - start) / (wordCount - 1);
+            const count = Math.max(0, 1 + Math.floor((video.currentTime - start) / interval));
+            setVisibleWords(Math.min(wordCount, count));
+          }}
+          onEnded={() => setVisibleWords(wordCount)}
+          onError={() => setVisibleWords(wordCount)}
+          className="absolute inset-0 h-full w-full object-contain"
+        />
+      )}
       <p className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/65 to-transparent px-4 pb-8 pt-[max(1rem,env(safe-area-inset-top))] text-center text-[clamp(0.7rem,2.8vw,1.5rem)] font-medium text-white">
         나는 너의 반려 과소비요정이야.
       </p>
