@@ -7,3 +7,19 @@ export function koreaDay(now = Date.now()) {
 
   return { start, end: start + DAY_MS };
 }
+
+export function koreaMonthKey(timestamp: number) {
+  return new Date(timestamp + SEOUL_OFFSET_MS).toISOString().slice(0, 7);
+}
+
+export function recentKoreaMonths(now = Date.now()) {
+  const seoul = new Date(now + SEOUL_OFFSET_MS);
+  const year = seoul.getUTCFullYear();
+  const month = seoul.getUTCMonth();
+
+  return Array.from({ length: 12 }, (_, index) => {
+    const start = Date.UTC(year, month - index, 1) - SEOUL_OFFSET_MS;
+    const end = Date.UTC(year, month - index + 1, 1) - SEOUL_OFFSET_MS;
+    return { key: koreaMonthKey(start), start, end };
+  });
+}

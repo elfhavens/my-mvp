@@ -1,15 +1,10 @@
 "use client";
 
-import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import type { Session } from "@supabase/supabase-js";
+import Link from "next/link";
+import { getSupabase } from "./supabase-browser";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { parseExpenseAmount } from "./expense-amount";
-import { koreaDay } from "./korea-day";
-
-type Expense = {
-  id: string;
-  amount_krw: number;
-  created_at: string;
-};
+import { formatExpenseInput, parseExpenseAmount } from "./expense-amount";
 
 type SaveRequest = {
   amount: string;
@@ -17,24 +12,10 @@ type SaveRequest = {
   userId: string;
 };
 
-type TodayList =
-  | { status: "loading" | "error" }
-  | { status: "ready"; expenses: Expense[] };
-
-const amountFormat = new Intl.NumberFormat("ko-KR");
-const dateFormat = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "medium",
-  timeZone: "Asia/Seoul",
-});
-
-let supabase: SupabaseClient | undefined;
-function getSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!url || !key) throw new Error("Supabase environment is missing");
-
-  return (supabase ??= createClient(url, key));
+function amountReaction(value: string) {
+  const amount = parseExpenseAmount(value);
+  if (amount === null || amount < 10_000) return "";
+  return amount < 100_000 ? "꾸준해요!" : "대단해요!";
 }
 
 export default function Home() {
@@ -44,17 +25,16 @@ export default function Home() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState("");
-  const [today, setToday] = useState<TodayList>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
   const [amount, setAmount] = useState("");
   const [saveStatus, setSaveStatus] = useState<
-    "idle" | "waiting" | "invalid" | "saving" | "retrying" | "saved" | "error"
+    "idle" | "loginRequired" | "invalid" | "saving" | "retrying" | "saved" | "error"
   >("idle");
   const pendingSave = useRef<SaveRequest | null>(null);
   const saveInFlight = useRef<SaveRequest | null>(null);
   const currentUser = useRef<string | undefined>(undefined);
   const accessToken = session?.access_token;
   const userId = session?.user.id;
+  const reaction = saveStatus === "idle" ? amountReaction(amount) : "";
 
   const saveExpense = useCallback(async (draft: SaveRequest, token: string, retry = false) => {
     if (saveInFlight.current || currentUser.current !== draft.userId) return;
@@ -75,25 +55,10 @@ export default function Home() {
       });
       if (!response.ok) throw new Error("Could not save expense");
 
-      const { expense }: { expense: Expense } = await response.json();
+      await response.json();
       if (pendingSave.current !== draft) return;
 
-      const { start, end } = koreaDay();
-      const createdAt = Date.parse(expense.created_at);
-
-      if (createdAt >= start && createdAt < end) {
-        setToday((current) => {
-          const expenses = current.status === "ready" ? current.expenses : [];
-          return {
-            status: "ready",
-            expenses: [expense, ...expenses.filter(
-              (row) => row.id !== expense.id && Date.parse(row.created_at) >= start,
-            )].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
-          };
-        });
-      }
       pendingSave.current = null;
-      setAttempt((previous) => previous + 1);
       setAmount("");
       setSaveStatus("saved");
     } catch {
@@ -103,20 +68,19 @@ export default function Home() {
     }
   }, []);
 
-  useEffect(() => {
-    if (saveStatus !== "waiting") return;
-
-    const timer = window.setTimeout(() => {
-      if (parseExpenseAmount(amount) === null) {
-        setSaveStatus("invalid");
-        return;
-      }
-      if (!accessToken || !userId) return;
-      void saveExpense({ amount, requestId: crypto.randomUUID(), userId }, accessToken);
-    }, 1000);
-
-    return () => window.clearTimeout(timer);
-  }, [accessToken, amount, saveExpense, saveStatus, userId]);
+  function submitExpense(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (parseExpenseAmount(amount) === null) {
+      setSaveStatus("invalid");
+      return;
+    }
+    if (!accessToken || !userId) {
+      setSaveStatus("loginRequired");
+      document.getElementById("email")?.focus();
+      return;
+    }
+    void saveExpense({ amount, requestId: crypto.randomUUID(), userId }, accessToken);
+  }
 
   useEffect(() => {
     try {
@@ -130,7 +94,6 @@ export default function Home() {
             saveInFlight.current = null;
             setAmount("");
             setSaveStatus("idle");
-            setToday({ status: "loading" });
           }
           currentUser.current = nextUser;
           setSession(verified);
@@ -184,60 +147,13 @@ export default function Home() {
     }
   }
 
-  useEffect(() => {
-    if (!accessToken) return;
-    let request: AbortController | undefined;
-    let timer: number;
-    let loadedDay = koreaDay().start;
-
-    async function loadToday() {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
-      loadedDay = koreaDay().start;
-      setToday((current) => current.status === "ready" ? current : { status: "loading" });
-
-      try {
-        const response = await fetch("/api/expenses/today", {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          cache: "no-store",
-          signal: controller.signal,
-        });
-
-        if (!response.ok) throw new Error("Could not load expenses");
-        const { expenses }: { expenses: Expense[] } = await response.json();
-        if (!controller.signal.aborted) setToday({ status: "ready", expenses });
-      } catch {
-        if (!controller.signal.aborted) setToday({ status: "error" });
-      }
-    }
-
-    function refreshAtMidnight() {
-      window.clearTimeout(timer);
-      const now = Date.now();
-      const { start, end } = koreaDay(now);
-      if (loadedDay !== start) {
-        setToday({ status: "loading" });
-        void loadToday();
-      }
-      timer = window.setTimeout(refreshAtMidnight, end - now);
-    }
-
-    void loadToday();
-    refreshAtMidnight();
-    document.addEventListener("visibilitychange", refreshAtMidnight);
-
-    return () => {
-      request?.abort();
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refreshAtMidnight);
-    };
-  }, [accessToken, attempt]);
-
   return (
     <main className="mx-auto w-full max-w-md space-y-6 px-5 py-8">
-      <h1 className="text-2xl font-bold">소비 기록</h1>
-      <div className="space-y-2">
+      <header className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">소비 기록</h1>
+        <Link href="/history" className="rounded border px-3 py-2 text-sm">과거 지출</Link>
+      </header>
+      <form onSubmit={submitExpense} className="space-y-2">
         <label htmlFor="amount" className="block font-medium">금액 (원)</label>
         <input
           id="amount"
@@ -247,15 +163,34 @@ export default function Home() {
           aria-invalid={saveStatus === "invalid"}
           aria-describedby="amount-status"
           onChange={(event) => {
-            const value = event.target.value;
-            setAmount(value);
-            setSaveStatus(value.trim() ? "waiting" : "idle");
+            const input = event.currentTarget;
+            const raw = input.value;
+            const formatted = formatExpenseInput(raw, input.selectionStart ?? raw.length);
+            setAmount(formatted.value);
+            setSaveStatus("idle");
+
+            if (formatted.value !== raw) {
+              window.requestAnimationFrame(() => {
+                if (document.activeElement === input && input.value === formatted.value) {
+                  input.setSelectionRange(formatted.cursor, formatted.cursor);
+                }
+              });
+            }
           }}
           className="w-full rounded border border-current px-3 py-2"
         />
+        {reaction && (
+          <p role="status" className="text-sm">{reaction}</p>
+        )}
+        {saveStatus !== "error" && (
+          <button type="submit" disabled={!amount.trim() || saveStatus === "saving" || saveStatus === "retrying"}
+            className="rounded bg-neutral-900 px-4 py-2 text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+          >
+            저장
+          </button>
+        )}
         <p id="amount-status" role="status" className="text-sm">
-          {saveStatus === "idle" && "입력을 멈추면 자동 저장됩니다."}
-          {saveStatus === "waiting" && (accessToken ? "자동 저장 대기 중…" : "로그인하면 입력한 금액을 저장합니다.")}
+          {saveStatus === "loginRequired" && (accessToken ? "저장 버튼을 누르면 기록됩니다." : "이메일 로그인 후 저장을 눌러주세요.")}
           {saveStatus === "invalid" && "1원부터 999,999,999원까지 정수로 입력하세요."}
           {saveStatus === "saving" && "저장 중…"}
           {saveStatus === "retrying" && "다시 저장하는 중…"}
@@ -275,7 +210,7 @@ export default function Home() {
             다시 시도
           </button>
         )}
-      </div>
+      </form>
       {session === undefined && <p role="status">로그인 상태를 확인하는 중입니다.</p>}
       {session === null && (
         <section aria-labelledby="login-title" className="space-y-3">
@@ -314,34 +249,6 @@ export default function Home() {
             </form>
           )}
           {authError && <p role="alert">{authError}</p>}
-        </section>
-      )}
-      {session && (
-        <section aria-labelledby="today-title" className="space-y-3">
-          <h2 id="today-title" className="text-lg font-semibold">오늘 지출</h2>
-          <div aria-live="polite">
-            {today.status === "loading" && <p>오늘 기록을 불러오는 중입니다.</p>}
-            {today.status === "error" && (
-              <div className="space-y-2">
-                <p>오늘 기록을 불러오지 못했습니다.</p>
-                <button type="button" onClick={() => setAttempt(attempt + 1)} className="rounded border px-3 py-1">
-                  다시 불러오기
-                </button>
-              </div>
-            )}
-            {today.status === "ready" && (
-              today.expenses.length === 0 ? <p>오늘 기록이 없습니다.</p> : (
-                <ul className="divide-y">
-                  {today.expenses.map((expense) => (
-                    <li key={expense.id} className="flex justify-between gap-4 py-2">
-                      <span>{amountFormat.format(expense.amount_krw)}원</span>
-                      <time dateTime={expense.created_at}>{dateFormat.format(new Date(expense.created_at))}</time>
-                    </li>
-                  ))}
-                </ul>
-              )
-            )}
-          </div>
         </section>
       )}
     </main>
