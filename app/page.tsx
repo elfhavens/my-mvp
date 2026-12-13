@@ -8,6 +8,7 @@ import { formatExpenseInput, parseExpenseAmount } from "./expense-amount";
 
 type SaveRequest = {
   amount: string;
+  title: string;
   requestId: string;
   userId: string;
 };
@@ -26,6 +27,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [amount, setAmount] = useState("");
+  const [title, setTitle] = useState("");
   const [saveStatus, setSaveStatus] = useState<
     "idle" | "loginRequired" | "invalid" | "saving" | "retrying" | "saved" | "error"
   >("idle");
@@ -34,6 +36,7 @@ export default function Home() {
   const currentUser = useRef<string | undefined>(undefined);
   const accessToken = session?.access_token;
   const userId = session?.user.id;
+  const saveLocked = saveStatus === "saving" || saveStatus === "retrying" || saveStatus === "error";
   const reaction = saveStatus === "idle" ? amountReaction(amount) : "";
 
   const saveExpense = useCallback(async (draft: SaveRequest, token: string, retry = false) => {
@@ -50,7 +53,7 @@ export default function Home() {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ amount: draft.amount, requestId: draft.requestId }),
+        body: JSON.stringify({ amount: draft.amount, title: draft.title, requestId: draft.requestId }),
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) throw new Error("Could not save expense");
@@ -60,6 +63,7 @@ export default function Home() {
 
       pendingSave.current = null;
       setAmount("");
+      setTitle("");
       setSaveStatus("saved");
     } catch {
       if (pendingSave.current === draft) setSaveStatus("error");
@@ -79,7 +83,7 @@ export default function Home() {
       document.getElementById("email")?.focus();
       return;
     }
-    void saveExpense({ amount, requestId: crypto.randomUUID(), userId }, accessToken);
+    void saveExpense({ amount, title, requestId: crypto.randomUUID(), userId }, accessToken);
   }
 
   useEffect(() => {
@@ -93,6 +97,7 @@ export default function Home() {
             pendingSave.current = null;
             saveInFlight.current = null;
             setAmount("");
+            setTitle("");
             setSaveStatus("idle");
           }
           currentUser.current = nextUser;
@@ -159,7 +164,7 @@ export default function Home() {
           id="amount"
           inputMode="numeric"
           value={amount}
-          readOnly={saveStatus === "saving" || saveStatus === "retrying" || saveStatus === "error"}
+          readOnly={saveLocked}
           aria-invalid={saveStatus === "invalid"}
           aria-describedby="amount-status"
           onChange={(event) => {
@@ -179,6 +184,15 @@ export default function Home() {
           }}
           className="w-full rounded border border-current px-3 py-2"
         />
+        <label htmlFor="expense-title" className="block font-medium">제목 (선택)</label>
+        <input
+          id="expense-title"
+          value={title}
+          maxLength={80}
+          readOnly={saveLocked}
+          onChange={(event) => setTitle(event.currentTarget.value)}
+          className="w-full rounded border border-current px-3 py-2"
+        />
         {reaction && (
           <p role="status" className="text-sm">{reaction}</p>
         )}
@@ -195,7 +209,7 @@ export default function Home() {
           {saveStatus === "saving" && "저장 중…"}
           {saveStatus === "retrying" && "다시 저장하는 중…"}
           {saveStatus === "saved" && "저장했습니다."}
-          {saveStatus === "error" && "저장을 확인하지 못했습니다. 입력한 금액은 남겨뒀습니다."}
+          {saveStatus === "error" && "저장을 확인하지 못했습니다. 입력한 내용은 남겨뒀습니다."}
         </p>
         {saveStatus === "error" && (
           <button

@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   const { start, end } = koreaDay();
   const { data, error } = await supabase
     .from("expenses")
-    .select("id, amount_krw, created_at")
+    .select("id, amount_krw, created_at, title")
     .eq("user_id", user.id)
     .gte("created_at", new Date(start).toISOString())
     .lt("created_at", new Date(end).toISOString())
@@ -31,6 +31,11 @@ export async function POST(request: Request) {
   const payload = await request.json().catch(() => null);
   const amount = typeof payload?.amount === "string" ? parseExpenseAmount(payload.amount) : null;
   const requestId = payload?.requestId;
+  const inputTitle = payload?.title;
+  if (inputTitle != null && (typeof inputTitle !== "string" || inputTitle.trim().length > 80)) {
+    return Response.json({ error: "Invalid expense title" }, { status: 400, headers });
+  }
+  const title = inputTitle?.trim() || null;
 
   if (amount === null || typeof requestId !== "string" ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId)) {
@@ -40,14 +45,14 @@ export async function POST(request: Request) {
   const { supabase, user } = auth;
   const { data, error } = await supabase
     .from("expenses")
-    .insert({ user_id: user.id, amount_krw: amount, request_id: requestId })
-    .select("id, amount_krw, created_at")
+    .insert({ user_id: user.id, amount_krw: amount, request_id: requestId, title })
+    .select("id, amount_krw, created_at, title")
     .single();
 
   if (error?.code === "23505") {
     const { data: saved, error: lookupError } = await supabase
       .from("expenses")
-      .select("id, amount_krw, created_at")
+      .select("id, amount_krw, created_at, title")
       .eq("user_id", user.id)
       .eq("request_id", requestId)
       .maybeSingle();

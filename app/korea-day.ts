@@ -8,8 +8,8 @@ export function koreaDay(now = Date.now()) {
   return { start, end: start + DAY_MS };
 }
 
-export function koreaMonthKey(timestamp: number) {
-  return new Date(timestamp + SEOUL_OFFSET_MS).toISOString().slice(0, 7);
+export function koreaDateKey(timestamp: number) {
+  return new Date(timestamp + SEOUL_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export function recentKoreaMonths(now = Date.now()) {
@@ -20,6 +20,6 @@ export function recentKoreaMonths(now = Date.now()) {
   return Array.from({ length: 12 }, (_, index) => {
     const start = Date.UTC(year, month - index, 1) - SEOUL_OFFSET_MS;
     const end = Date.UTC(year, month - index + 1, 1) - SEOUL_OFFSET_MS;
-    return { key: koreaMonthKey(start), start, end };
+    return { key: koreaDateKey(start).slice(0, 7), start, end };
   });
 }

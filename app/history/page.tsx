@@ -102,7 +102,8 @@ export default function HistoryPage() {
           ) : history && displayedMonth === history.selected ? (
             <section aria-labelledby="month-title" className="space-y-3">
               <h2 id="month-title" className="text-lg font-semibold">{monthLabel(history.selected)} 지출 내역</h2>
-              {history.expenses.length ? <ExpenseTable expenses={history.expenses} /> : <p>이 달의 지출이 없습니다.</p>}
+              {history.expenses.length ? <ExpenseTable key={history.selected} expenses={history.expenses} token={token}
+                onChange={() => setAttempt((value) => value + 1)} /> : <p>이 달의 지출이 없습니다.</p>}
             </section>
           ) : <p role="status">지출을 불러오는 중입니다.</p>}
         </>

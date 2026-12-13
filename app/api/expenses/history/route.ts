@@ -1,5 +1,6 @@
+import type { Expense } from "@/app/expense-table";
 import { authenticate, headers } from "../auth";
-import { koreaMonthKey, recentKoreaMonths } from "@/app/korea-day";
+import { koreaDateKey, recentKoreaMonths } from "@/app/korea-day";
 
 export async function GET(request: Request) {
   const auth = await authenticate(request);
@@ -17,16 +18,16 @@ export async function GET(request: Request) {
   const start = selected?.start ?? months[months.length - 1].start;
   const end = selected?.end ?? months[0].end;
   const totals = new Map(months.map(({ key }) => [key, 0]));
-  const expenses: { id: string; amount_krw: number; created_at: string }[] = [];
+  const expenses: Expense[] = [];
   const pageSize = 500;
   let cursor: string | undefined;
 
   while (true) {
     let query = supabase.from("expenses")
-      .select("id, amount_krw, created_at")
+      .select("id, amount_krw, created_at, title, spent_on")
       .eq("user_id", user.id)
-      .gte("created_at", new Date(start).toISOString())
-      .lt("created_at", new Date(end).toISOString())
+      .gte("spent_on", koreaDateKey(start))
+      .lt("spent_on", koreaDateKey(end))
       .order("id")
       .limit(pageSize);
     if (cursor) query = query.gt("id", cursor);
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
       if (selected) {
         expenses.push(row);
       } else {
-        const key = koreaMonthKey(Date.parse(row.created_at));
+        const key = row.spent_on.slice(0, 7);
         totals.set(key, (totals.get(key) ?? 0) + row.amount_krw);
       }
     }
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
   }
 
   if (selected) {
-    expenses.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    expenses.sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at));
     return Response.json({ expenses }, { headers });
   }
 
