@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { amountFormat, ExpenseTable, type Expense } from "../expense-table";
-import { isCalendarMonth } from "../korea-day";
 import { getSupabase } from "../supabase-browser";
 
 type Month = { key: string; total: number };
@@ -14,8 +13,8 @@ function monthLabel(key: string) {
   return `${year}년 ${Number(month)}월`;
 }
 
-async function loadHistory<T>(token: string, signal: AbortSignal, month?: string) {
-  const query = month ? `?month=${encodeURIComponent(month)}` : "";
+async function loadHistory<T>(token: string, signal: AbortSignal, params?: { month: string } | { year: string }) {
+  const query = params ? `?${new URLSearchParams(params)}` : "";
   const response = await fetch(`/api/expenses/history${query}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
@@ -25,11 +24,72 @@ async function loadHistory<T>(token: string, signal: AbortSignal, month?: string
   return response.json() as Promise<T>;
 }
 
+function MonthCards({ label, months, selected, onSelect }: {
+  label: string;
+  months: Month[];
+  selected?: string;
+  onSelect: (month: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4" aria-label={label}>
+      {months.map((month) => (
+        <button key={month.key} type="button" aria-pressed={selected === month.key}
+          onClick={() => onSelect(month.key)}
+          className="space-y-1 rounded border p-3 text-left aria-pressed:border-blue-600 aria-pressed:bg-blue-50 dark:aria-pressed:bg-blue-950">
+          <span className="block text-sm">{monthLabel(month.key)}</span>
+          <strong className="block tabular-nums">{amountFormat.format(month.total)}원</strong>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function YearCards({ year, token, attempt, selected, onSelect }: {
+  year: number;
+  token: string;
+  attempt: number;
+  selected?: string;
+  onSelect: (month: string) => void;
+}) {
+  const [months, setMonths] = useState<Month[]>();
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadHistory<{ months: Month[] }>(token, controller.signal, { year: String(year).padStart(4, "0") })
+      .then(({ months }) => {
+        if (!controller.signal.aborted) {
+          setMonths(months);
+          setError(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => controller.abort();
+  }, [year, token, attempt, retry]);
+
+  return (
+    <section aria-label={`${year}년 월별 지출`} className="space-y-2">
+      <h2 className="text-lg font-semibold">{year}년</h2>
+      {months && <MonthCards label={`${year}년 월 카드`} months={months} selected={selected} onSelect={onSelect} />}
+      {error ? (
+        <div role="status" className="space-y-2">
+          <p>{year}년 지출을 불러오지 못했습니다.</p>
+          <button type="button" className="rounded border px-3 py-1"
+            onClick={() => { setError(false); setRetry((value) => value + 1); }}>다시 불러오기</button>
+        </div>
+      ) : !months && <p role="status">월별 지출을 불러오는 중입니다.</p>}
+    </section>
+  );
+}
+
 export default function HistoryPage() {
   const [token, setToken] = useState<string | null | undefined>();
   const [history, setHistory] = useState<History>();
   const [selected, setSelected] = useState("");
-  const [showMonthPicker, setShowMonthPicker] = useState(false);
+  const [years, setYears] = useState<number[]>([]);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const lastUser = useRef<string | undefined>(undefined);
@@ -42,7 +102,7 @@ export default function HistoryPage() {
         if (lastUser.current !== verified?.user.id) {
           setHistory(undefined);
           setSelected("");
-          setShowMonthPicker(false);
+          setYears([]);
           setError(false);
           lastUser.current = verified?.user.id;
         }
@@ -62,7 +122,7 @@ export default function HistoryPage() {
       try {
         const { months } = await loadHistory<{ months: Month[] }>(accessToken, controller.signal);
         const key = selected || months[0].key;
-        const { expenses } = await loadHistory<{ expenses: Expense[] }>(accessToken, controller.signal, key);
+        const { expenses } = await loadHistory<{ expenses: Expense[] }>(accessToken, controller.signal, { month: key });
         if (!controller.signal.aborted) setHistory({ months, selected: key, expenses });
       } catch {
         if (!controller.signal.aborted) setError(true);
@@ -72,8 +132,14 @@ export default function HistoryPage() {
     return () => controller.abort();
   }, [token, selected, attempt]);
 
+  function addYear(year: number) {
+    setYears((shown) => shown.includes(year) ? shown : [...shown, year].sort((a, b) => b - a));
+  }
+
+  let nextYear = history ? Number(history.months[0].key.slice(0, 4)) - 1 : 0;
+  while (years.includes(nextYear)) nextYear -= 1;
+
   const displayedMonth = selected || history?.selected;
-  const outsideRecentMonths = history && !history.months.some(({ key }) => key === displayedMonth);
 
   function selectMonth(month: string) {
     setSelected(month);
@@ -91,35 +157,30 @@ export default function HistoryPage() {
       {token && (
         <>
           {history && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4" aria-label="최근 12개월 지출">
-              {history.months.map((month) => (
-                <button key={month.key} type="button" aria-pressed={displayedMonth === month.key}
-                  onClick={() => selectMonth(month.key)}
-                  className="space-y-1 rounded border p-3 text-left aria-pressed:border-blue-600 aria-pressed:bg-blue-50 dark:aria-pressed:bg-blue-950">
-                  <span className="block text-sm">{monthLabel(month.key)}</span>
-                  <strong className="block tabular-nums">{amountFormat.format(month.total)}원</strong>
-                </button>
+            <>
+              <MonthCards label="최근 12개월 지출" months={history.months}
+                selected={displayedMonth} onSelect={selectMonth} />
+              {years.map((year) => (
+                <YearCards key={year} year={year} token={token} attempt={attempt}
+                  selected={displayedMonth} onSelect={selectMonth} />
               ))}
-            </div>
-          )}
-          {history && (
-            <div className="space-y-2">
-              <button type="button" aria-expanded={showMonthPicker} aria-controls="other-month-picker"
-                className="rounded border px-3 py-2 text-sm" onClick={() => setShowMonthPicker(!showMonthPicker)}>
-                이전 달 더 보기
-              </button>
-              <form id="other-month-picker" hidden={!showMonthPicker} onSubmit={(event) => {
-                event.preventDefault();
-                const month = new FormData(event.currentTarget).get("month");
-                if (typeof month === "string" && isCalendarMonth(month)) selectMonth(month);
-              }}>
-                <label className="mr-2 text-sm" htmlFor="history-month">조회할 연월</label>
-                <input id="history-month" name="month" type="month" required min="0001-01" max="9999-12"
-                  pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"
-                  className="rounded border px-2 py-1" />
-                <button className="ml-2 rounded border px-3 py-1 text-sm">조회</button>
-              </form>
-            </div>
+              {(nextYear > 0 || years.length > 0) && (
+                <div className="flex flex-wrap gap-2">
+                  {nextYear > 0 && (
+                    <button type="button" className="rounded border px-3 py-2 text-sm"
+                      onClick={() => addYear(nextYear)}>
+                      이전 년도 더 불러오기
+                    </button>
+                  )}
+                  {years.length > 0 && (
+                    <button type="button" className="rounded border px-3 py-2 text-sm"
+                      onClick={() => setYears([])}>
+                      이전 년도 닫기
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
           {error ? (
             <div role="status" className="space-y-2">
@@ -130,12 +191,14 @@ export default function HistoryPage() {
           ) : history && displayedMonth === history.selected ? (
             <section aria-labelledby="month-title" className="space-y-3">
               <h2 id="month-title" className="text-lg font-semibold">{monthLabel(history.selected)} 지출 내역</h2>
-              {outsideRecentMonths && (
-                <p className="text-sm">합계 {amountFormat.format(history.expenses.reduce((total, expense) => total + expense.amount_krw, 0))}원</p>
-              )}
               {history.expenses.length ? <ExpenseTable key={history.selected} expenses={history.expenses} token={token}
                 onChange={(month) => {
-                  if (month) selectMonth(month);
+                  if (month) {
+                    selectMonth(month);
+                    if (!history.months.some(({ key }) => key === month)) {
+                      addYear(Number(month.slice(0, 4)));
+                    }
+                  }
                   setAttempt((value) => value + 1);
                 }} /> : <p>이 달의 지출이 없습니다.</p>}
             </section>

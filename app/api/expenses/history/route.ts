@@ -8,15 +8,24 @@ export async function GET(request: Request) {
 
   const { supabase, user } = auth;
   const months = recentKoreaMonths();
-  const monthKey = new URL(request.url).searchParams.get("month");
+  const params = new URL(request.url).searchParams;
+  const monthKey = params.get("month");
+  const year = params.get("year");
+  if (year !== null && (!/^(?!0000)\d{4}$/.test(year) || monthKey !== null)) {
+    return Response.json({ error: "Invalid year" }, { status: 400, headers });
+  }
   if (monthKey !== null && !isCalendarMonth(monthKey)) {
     return Response.json({ error: "Invalid month" }, { status: 400, headers });
   }
 
-  const start = monthKey ? `${monthKey}-01` : koreaDateKey(months[months.length - 1].start);
+  const start = monthKey ? `${monthKey}-01` : year ? `${year}-01-01` : koreaDateKey(months[months.length - 1].start);
   const lastDay = monthKey ? new Date(`${start}T00:00:00Z`) : null;
   if (lastDay) lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
-  const totals = new Map(months.map(({ key }) => [key, 0]));
+  const keys = year
+    ? Array.from({ length: 12 }, (_, index) => `${year}-${String(12 - index).padStart(2, "0")}`)
+    : months.map(({ key }) => key);
+  const totals = new Map(keys.map((key) => [key, 0]));
+  const inclusiveEnd = lastDay?.toISOString().slice(0, 10) ?? (year ? `${year}-12-31` : null);
   const expenses: (Expense & { created_at: string })[] = [];
   const pageSize = 500;
   let cursor: string | undefined;
@@ -28,7 +37,7 @@ export async function GET(request: Request) {
       .gte("spent_on", start)
       .order("id")
       .limit(pageSize);
-    query = lastDay ? query.lte("spent_on", lastDay.toISOString().slice(0, 10)) : query.lt("spent_on", koreaDateKey(months[0].end));
+    query = inclusiveEnd ? query.lte("spent_on", inclusiveEnd) : query.lt("spent_on", koreaDateKey(months[0].end));
     if (cursor) query = query.gt("id", cursor);
 
     const { data, error } = await query;

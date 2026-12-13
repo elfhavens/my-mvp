@@ -26,6 +26,7 @@ export function ExpenseTable({ expenses, token, onChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const editDialog = useRef<HTMLDialogElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
   const editingField = draft?.field;
   const editingTitle = editingField === "title";
 
@@ -34,6 +35,12 @@ export function ExpenseTable({ expenses, token, onChange }: {
     if (editingField && dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();
   }, [editingField]);
+
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (confirmDelete && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [confirmDelete]);
 
   const ids = expenses.map(({ id }) => id);
   const selectedIds = checked.filter((id) => ids.includes(id));
@@ -75,8 +82,15 @@ export function ExpenseTable({ expenses, token, onChange }: {
     setError("");
   }
 
+  function cancelDelete() {
+    setConfirmDelete(false);
+    setError("");
+  }
+
   const disabled = busy || confirmDelete;
   const buttonClass = "rounded border px-2 py-1 text-sm disabled:opacity-50";
+
+  const dialogClass = "m-auto w-[min(26rem,calc(100%_-_2rem))] rounded-lg border bg-white p-3 text-neutral-900 shadow-lg backdrop:bg-black/30 dark:bg-neutral-950 dark:text-white";
 
   return (
     <div className="space-y-3">
@@ -97,17 +111,25 @@ export function ExpenseTable({ expenses, token, onChange }: {
         )}
       </div>
       {confirmDelete && (
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="삭제 확인">
+        <dialog ref={deleteDialog} aria-label="삭제 확인" className={dialogClass}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) cancelDelete();
+          }}>
           <p>선택한 지출 {selectedIds.length}건을 삭제할까요?</p>
-          <button type="button" disabled={busy || !selectedIds.length} className={buttonClass}
-            onClick={() => void mutate("DELETE", { ids: selectedIds })}>삭제 확인</button>
-          <button type="button" disabled={busy} className={buttonClass}
-            onClick={() => { setConfirmDelete(false); setError(""); }}>취소</button>
-        </div>
+          {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
+          <div className="mt-3 flex justify-end gap-2">
+            <button type="button" autoFocus disabled={busy} className={buttonClass}
+              onClick={cancelDelete}>취소</button>
+            <button type="button" disabled={busy || !selectedIds.length}
+              className={`${buttonClass} border-red-600 text-red-700 dark:text-red-400`}
+              onClick={() => void mutate("DELETE", { ids: selectedIds })}>삭제 확인</button>
+          </div>
+        </dialog>
       )}
       {draft && (
         <dialog key={`${draft.id}:${draft.field}`} ref={editDialog} aria-label={editingTitle ? "제목 수정" : "날짜 수정"}
-          className="m-auto w-[min(26rem,calc(100%_-_2rem))] rounded-lg border bg-white p-3 text-neutral-900 shadow-lg backdrop:bg-black/30 dark:bg-neutral-950 dark:text-white"
+          className={dialogClass}
           onCancel={(event) => {
             event.preventDefault();
             if (!busy) cancelEdit();
@@ -135,7 +157,7 @@ export function ExpenseTable({ expenses, token, onChange }: {
           {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
         </dialog>
       )}
-      {error && !draft && <p role="alert">{error}</p>}
+      {error && !draft && !confirmDelete && <p role="alert">{error}</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b text-left">
