@@ -1,7 +1,7 @@
 "use client";
 
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { parseExpenseAmount } from "./expense-amount";
 import { koreaDay } from "./korea-day";
 
@@ -9,6 +9,12 @@ type Expense = {
   id: string;
   amount_krw: number;
   created_at: string;
+};
+
+type SaveRequest = {
+  amount: string;
+  requestId: string;
+  userId: string;
 };
 
 type TodayList =
@@ -41,63 +47,93 @@ export default function Home() {
   const [today, setToday] = useState<TodayList>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [amount, setAmount] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "waiting" | "invalid" | "saving" | "saved" | "error">("idle");
+  const [saveStatus, setSaveStatus] = useState<
+    "idle" | "waiting" | "invalid" | "saving" | "retrying" | "saved" | "error"
+  >("idle");
+  const pendingSave = useRef<SaveRequest | null>(null);
+  const saveInFlight = useRef<SaveRequest | null>(null);
+  const currentUser = useRef<string | undefined>(undefined);
   const accessToken = session?.access_token;
+  const userId = session?.user.id;
+
+  const saveExpense = useCallback(async (draft: SaveRequest, token: string, retry = false) => {
+    if (saveInFlight.current || currentUser.current !== draft.userId) return;
+
+    saveInFlight.current = draft;
+    pendingSave.current = draft;
+    setSaveStatus(retry ? "retrying" : "saving");
+
+    try {
+      const response = await fetch("/api/expenses/today", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ amount: draft.amount, requestId: draft.requestId }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error("Could not save expense");
+
+      const { expense }: { expense: Expense } = await response.json();
+      if (pendingSave.current !== draft) return;
+
+      const { start, end } = koreaDay();
+      const createdAt = Date.parse(expense.created_at);
+
+      if (createdAt >= start && createdAt < end) {
+        setToday((current) => {
+          const expenses = current.status === "ready" ? current.expenses : [];
+          return {
+            status: "ready",
+            expenses: [expense, ...expenses.filter(
+              (row) => row.id !== expense.id && Date.parse(row.created_at) >= start,
+            )].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+          };
+        });
+      }
+      pendingSave.current = null;
+      setAttempt((previous) => previous + 1);
+      setAmount("");
+      setSaveStatus("saved");
+    } catch {
+      if (pendingSave.current === draft) setSaveStatus("error");
+    } finally {
+      if (saveInFlight.current === draft) saveInFlight.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (saveStatus !== "waiting") return;
 
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       if (parseExpenseAmount(amount) === null) {
         setSaveStatus("invalid");
         return;
       }
-      if (!accessToken) return;
-
-      setSaveStatus("saving");
-      try {
-        const response = await fetch("/api/expenses/today", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ amount, requestId: crypto.randomUUID() }),
-        });
-        if (!response.ok) throw new Error("Could not save expense");
-
-        const { expense }: { expense: Expense } = await response.json();
-        const { start, end } = koreaDay();
-        const createdAt = Date.parse(expense.created_at);
-
-        if (createdAt >= start && createdAt < end) {
-          setToday((current) => ({
-            status: "ready",
-            expenses: [
-              expense,
-              ...(current.status === "ready" ? current.expenses.filter(
-                (row) => row.id !== expense.id && Date.parse(row.created_at) >= start,
-              ) : []),
-            ],
-          }));
-        }
-        setAttempt((previous) => previous + 1);
-        setAmount("");
-        setSaveStatus("saved");
-      } catch {
-        setSaveStatus("error");
-      }
+      if (!accessToken || !userId) return;
+      void saveExpense({ amount, requestId: crypto.randomUUID(), userId }, accessToken);
     }, 1000);
 
     return () => window.clearTimeout(timer);
-  }, [accessToken, amount, saveStatus]);
+  }, [accessToken, amount, saveExpense, saveStatus, userId]);
 
   useEffect(() => {
     try {
       const { data: { subscription } } = getSupabase().auth.onAuthStateChange(
         (_event, current) => {
           const user = current?.user;
-          setSession(user?.email_confirmed_at && !user.is_anonymous ? current : null);
+          const verified = user?.email_confirmed_at && !user.is_anonymous ? current : null;
+          const nextUser = verified?.user.id;
+          if (currentUser.current && currentUser.current !== nextUser) {
+            pendingSave.current = null;
+            saveInFlight.current = null;
+            setAmount("");
+            setSaveStatus("idle");
+            setToday({ status: "loading" });
+          }
+          currentUser.current = nextUser;
+          setSession(verified);
         },
       );
       return () => subscription.unsubscribe();
@@ -207,7 +243,7 @@ export default function Home() {
           id="amount"
           inputMode="numeric"
           value={amount}
-          readOnly={saveStatus === "saving"}
+          readOnly={saveStatus === "saving" || saveStatus === "retrying" || saveStatus === "error"}
           aria-invalid={saveStatus === "invalid"}
           aria-describedby="amount-status"
           onChange={(event) => {
@@ -222,9 +258,23 @@ export default function Home() {
           {saveStatus === "waiting" && (accessToken ? "자동 저장 대기 중…" : "로그인하면 입력한 금액을 저장합니다.")}
           {saveStatus === "invalid" && "1원부터 999,999,999원까지 정수로 입력하세요."}
           {saveStatus === "saving" && "저장 중…"}
+          {saveStatus === "retrying" && "다시 저장하는 중…"}
           {saveStatus === "saved" && "저장했습니다."}
           {saveStatus === "error" && "저장을 확인하지 못했습니다. 입력한 금액은 남겨뒀습니다."}
         </p>
+        {saveStatus === "error" && (
+          <button
+            type="button"
+            disabled={!accessToken}
+            onClick={() => {
+              const draft = pendingSave.current;
+              if (draft && accessToken) void saveExpense(draft, accessToken, true);
+            }}
+            className="rounded border px-3 py-1 disabled:opacity-50"
+          >
+            다시 시도
+          </button>
+        )}
       </div>
       {session === undefined && <p role="status">로그인 상태를 확인하는 중입니다.</p>}
       {session === null && (

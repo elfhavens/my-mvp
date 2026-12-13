@@ -74,6 +74,19 @@ export async function POST(request: Request) {
     .select("id, amount_krw, created_at")
     .single();
 
+  if (error?.code === "23505") {
+    const { data: saved, error: lookupError } = await supabase
+      .from("expenses")
+      .select("id, amount_krw, created_at")
+      .eq("user_id", user.id)
+      .eq("request_id", requestId)
+      .maybeSingle();
+
+    if (saved && !lookupError) {
+      return Response.json({ expense: saved }, { headers });
+    }
+  }
+
   if (error) {
     return Response.json({ error: "Could not save expense" }, { status: 502, headers });
   }
